@@ -35,7 +35,16 @@ header {
 }
 header h1 { font-size: 1.5rem; letter-spacing: -0.02em; }
 header .meta { color: var(--muted); font-size: 0.9rem; }
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
 h2 { font-size: 1.05rem; margin-bottom: 12px; color: var(--text); }
+.section-head h2 { margin-bottom: 0; }
 .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
 .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
 .card {
@@ -53,6 +62,21 @@ h2 { font-size: 1.05rem; margin-bottom: 12px; color: var(--text); }
 .core-item { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 8px; font-size: 0.8rem; }
 .info-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; font-size: 0.9rem; }
 .info-item span { display: block; color: var(--muted); font-size: 0.78rem; }
+.alerts-list { display: flex; flex-direction: column; gap: 10px; }
+.alert-item {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--ok);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.alert-critical { border-left-color: var(--danger); }
+.alert-warning { border-left-color: var(--warn); }
+.alert-ok { border-left-color: var(--ok); }
+.alert-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
+.alert-title { font-weight: 600; font-size: 0.94rem; }
+.alert-detail { color: var(--muted); font-size: 0.84rem; }
+.alert-rec { color: var(--text); font-size: 0.83rem; margin-top: 4px; opacity: 0.9; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
@@ -65,8 +89,9 @@ tr:last-child td { border-bottom: none; }
   font-size: 0.75rem;
   font-weight: 600;
 }
-.badge-up { background: rgba(34, 197, 94, 0.15); color: var(--ok); }
-.badge-down { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
+.badge-up, .badge-ok { background: rgba(34, 197, 94, 0.15); color: var(--ok); }
+.badge-warn { background: rgba(245, 158, 11, 0.15); color: var(--warn); }
+.badge-down, .badge-crit { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
 .note { color: var(--muted); font-size: 0.82rem; margin-bottom: 10px; }
 footer { color: var(--muted); font-size: 0.8rem; text-align: center; padding-top: 8px; }
 """
@@ -92,6 +117,119 @@ def render_bar(percent: float) -> str:
         f'<div class="bar-fill" style="width: {clamped:.1f}%; background: {color};"></div>'
         f'</div>'
     )
+
+
+def _fmt_ms(value: float | None) -> str:
+    return f"{value:.1f} ms" if value is not None else "—"
+
+
+def _severity_badge(severity: str) -> tuple[str, str]:
+    if severity == "critical":
+        return "badge-crit", "CRÍTICO"
+    if severity == "warning":
+        return "badge-warn", "ATENÇÃO"
+    return "badge-ok", "OK"
+
+
+def _render_alerts_section(alerts: dict | None) -> str:
+    if not alerts:
+        return ""
+
+    overall_cls, _ = _severity_badge(alerts.get("overall_status", "ok"))
+    crit = alerts.get("critical_count", 0)
+    warn = alerts.get("warning_count", 0)
+    summary_text = f"{alerts.get('overall_label', 'OK')} · {crit} crítico(s), {warn} aviso(s)"
+
+    items_html = []
+    for item in alerts.get("items", []):
+        sev = item.get("severity", "ok")
+        badge_cls, badge_txt = _severity_badge(sev)
+        items_html.append(
+            f'<div class="alert-item alert-{esc(sev)}">'
+            f'<div class="alert-top">'
+            f'<span class="badge {badge_cls}">{badge_txt}</span>'
+            f'<span class="badge" style="background: #21262d; color: #8b949e;">{esc(item.get("category", "Geral"))}</span>'
+            f'<span class="alert-title">{esc(item.get("title", ""))}</span>'
+            f'</div>'
+            f'<div class="alert-detail">{esc(item.get("detail", ""))}</div>'
+            f'<div class="alert-rec">Ação sugerida: {esc(item.get("recommendation", ""))}</div>'
+            f'</div>'
+        )
+
+    return f"""
+    <section class="card">
+      <div class="section-head">
+        <h2>Alertas e Diagnóstico Automático</h2>
+        <span class="badge {overall_cls}">{esc(summary_text)}</span>
+      </div>
+      <div class="alerts-list">{"".join(items_html)}</div>
+    </section>
+    """
+
+
+def _render_ping_section(ping: dict | None) -> str:
+    if not ping:
+        return """
+    <section class="card">
+      <h2>Latência e Perda de Pacotes (Ping)</h2>
+      <p class="note">Teste de ping desabilitado nesta execução (--no-ping).</p>
+    </section>
+    """
+
+    targets = ping.get("targets", [])
+    gw = ping.get("gateway_detected")
+    meta = f"Pacotes por destino: {ping.get('count_per_target', 4)}"
+    if gw:
+        meta += f" · Gateway detectado: {gw}"
+
+    if not targets:
+        body = '<tr><td colspan="7">Nenhum destino de ping configurado.</td></tr>'
+    else:
+        rows = []
+        for t in targets:
+            loss = float(t.get("loss_percent", 100.0))
+            if not t.get("reachable") or loss >= 5.0:
+                badge_cls, badge_txt = "badge-down", "FALHA / PERDA"
+            elif loss > 0.0:
+                badge_cls, badge_txt = "badge-warn", "INSTÁVEL"
+            else:
+                badge_cls, badge_txt = "badge-up", "OK"
+
+            rows.append(
+                "<tr>"
+                f"<td>{esc(t.get('label', ''))}</td>"
+                f"<td>{esc(t.get('target', ''))}</td>"
+                f'<td><span class="badge {badge_cls}">{badge_txt}</span></td>'
+                f"<td>{esc(t.get('received', 0))}/{esc(t.get('sent', 0))}</td>"
+                f"<td>{loss:.1f}%</td>"
+                f"<td>{_fmt_ms(t.get('min_ms'))} / {_fmt_ms(t.get('avg_ms'))} / {_fmt_ms(t.get('max_ms'))}</td>"
+                f"<td>{_fmt_ms(t.get('jitter_ms'))}</td>"
+                "</tr>"
+            )
+        body = "\n".join(rows)
+
+    return f"""
+    <section class="card">
+      <h2>Latência e Perda de Pacotes (Ping)</h2>
+      <p class="note">{esc(meta)}</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Origem / Escopo</th>
+              <th>Destino</th>
+              <th>Status</th>
+              <th>Recebidos</th>
+              <th>Perda</th>
+              <th>Mín / Méd / Máx</th>
+              <th>Jitter</th>
+            </tr>
+          </thead>
+          <tbody>{body}</tbody>
+        </table>
+      </div>
+    </section>
+    """
 
 
 def _render_process_rows(items: list[dict]) -> str:
@@ -242,6 +380,8 @@ def render_html(data: dict) -> str:
       </div>
     </section>
 
+    {_render_alerts_section(data.get("alerts"))}
+
     <section class="card">
       <h2>Sistema</h2>
       <div class="info-grid">
@@ -298,6 +438,8 @@ def render_html(data: dict) -> str:
         </div>
       </div>
     </section>
+
+    {_render_ping_section(data.get("ping"))}
 
     <section class="card">
       <h2>Interfaces de Rede</h2>
